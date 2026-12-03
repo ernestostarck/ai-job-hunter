@@ -1,537 +1,252 @@
 # AI Job Hunter
 
-Asistente local de búsqueda laboral definido en [AI-JOB-HUNTER.md](AI-JOB-HUNTER.md). Lee tus CV, construye un perfil verificado, descubre ofertas en fuentes autorizadas y evalúa la compatibilidad de cada una. También prepara postulaciones para tu aprobación, registra cada envío con un comprobante, sigue las respuestas en Gmail y te envía un reporte diario.
+A local-first, self-hosted assistant for job seekers. It reads your CVs, builds a verified professional profile, discovers job offers from authorized sources, explains how well each offer fits you, and prepares application packages for your review. It then tracks every submission with evidence, follows up on employer replies in Gmail, and sends you a daily report.
 
-La búsqueda se organiza en tres **áreas**:
-- **Desarrollo de Software** (frontend y backend);
-- **Data Analyst** (análisis, KPIs, BI);
-- **IA** (machine learning, LLM, IA generativa).
+Everything runs on your own machine with Docker. Your CVs and profile are processed locally and are not sent to external services.
 
-Todo corre en tu equipo. Los CV y el perfil no se envían a servicios externos.
+> **Project status.** This is a personal, single-user project that has reached its planned MVP scope. It is not a hosted or commercial product. Despite the name, the current version uses **deterministic, rule-based logic** for evaluation, cover letters and answers. A large-language-model integration is designed but [not implemented yet](#roadmap).
 
-## Estado
+## Why
 
-| Fase | Estado |
-|---|---|
-| 1. Fundamentos y ejecución local | ✅ Lista |
-| 2. Perfil profesional y CV | ✅ Lista (español; inglés pendiente) |
-| 3. Descubrimiento de ofertas | ✅ Lista (Get on Board, tableros ATS de empresas seguidas, ofertas manuales) |
-| 4. Evaluación de compatibilidad | ✅ Lista (reglas locales) |
-| 5. Preparación de postulaciones | ✅ Lista |
-| 6. Integraciones y envío asistido | ✅ Lista (ATS piloto + envío asistido) |
-| 7. Políticas y autonomía controlada | ✅ Lista |
-| 8. Dashboard, seguimiento y reportes | ✅ Lista (incluye indicadores por área) |
-| 9. Seguridad, privacidad y recuperación | ✅ Lista |
-| 10. Validación y puesta en servicio | ✅ Lista (10.5, inicio automático con Windows, descartada por alcance) |
-| Panel: diseño, tema claro/oscuro e idioma ES/EN | ✅ Lista |
-| IA generativa con Claude (API de Anthropic) | ⏸️ Pospuesta (ver [Próximos pasos](#próximos-pasos)) |
+Job searching involves a lot of repetitive work: checking the same boards, reading long postings to find hard requirements, adapting a CV, and remembering which applications are still waiting for an answer. Fully automated "auto-apply" tools tend to send low-quality applications and can make claims the candidate cannot back up.
 
-El producto se considera completo cuando el flujo de búsqueda, evaluación, preparación, postulación autorizada, seguimiento, reporte, respaldo y recuperación esté implementado y verificado (detalle en el roadmap de [AI-JOB-HUNTER.md](AI-JOB-HUNTER.md)).
+AI Job Hunter automates the operational work and keeps the candidate in control:
 
-## Arquitectura
+- every claim in a CV or cover letter must come from verified profile data;
+- every evaluation is explained, including the requirements you do not meet;
+- nothing is submitted to a real employer without an explicit human action.
 
-| Servicio | Tecnología | Dirección | Notas |
+## Features
+
+**Profile and CVs**
+- Upload one CV (PDF or DOCX) per career area. Contact details, experience, skills, projects, education, certifications and languages are extracted locally, with OCR for scanned PDFs.
+- Each fact keeps its evidence and source, and you can reject any of them.
+- Generates tailored DOCX CVs that only contain verified facts.
+
+**Job discovery**
+- [Get on Board](https://www.getonbrd.com/) public feed and category listings.
+- Public job boards of followed companies on Greenhouse, Lever and Ashby, manageable from the dashboard.
+- Manual registration of offers from portals without an authorized API. The system never visits those links.
+- Deduplication, expiry detection and provenance for every offer.
+
+**Fit evaluation**
+- Local, rule-based scoring across weighted dimensions (technical skills, experience, education and others), plus hard requirements such as years of experience, required English level, mandatory degrees and location eligibility.
+- Each offer gets a decision (*Suitable*, *Review* or *Not a fit*), a score, the reasons behind it and quotes of blocking requirements.
+- Offers are evaluated separately for three career areas: software development, data analysis and AI engineering.
+
+**Application preparation**
+- Packages with a tailored CV, a template-based cover letter and answers to common questions.
+- Factual validation flags technologies, years, certifications or organizations that are not in your profile.
+- Questions the profile cannot answer are marked as pending. A package with errors or pending items cannot be approved, and approving never sends anything.
+
+**Submission tracking**
+- **Assisted submission** for real employers: documents are frozen, you fill in the employer's own form, and you record proof (confirmation email text, screenshot or PDF). Without proof, an application does not count as sent.
+- **Pilot ATS:** a sandboxed, internal-only applicant tracking system used to exercise automatic submission end to end, with idempotency keys, controlled retries and verified receipts.
+- Application history, status changes and follow-up reminders.
+
+**Gmail follow-up (optional)**
+- Read-only Gmail access through OAuth 2.0 with PKCE. Messages are classified locally (received, interview, technical test, information request, rejection, offer, follow-up).
+- An email changes an application's status only when the company and role (or a submission code) are identified with certainty. Statuses never move backwards, and uncertain matches go to a review queue.
+
+**Autonomy policy**
+- Versioned policy with three modes: *Manual*, *Supervised* (prepares and validates, then waits for you) and *Autonomous*.
+- Autonomous mode requires explicit confirmation and only acts on channels that allow automatic submission. Today that is only the pilot ATS.
+- Rate limits (daily cap, hourly limit, minimum spacing, days and hours), an emergency stop, and an append-only log of every policy decision.
+
+**Dashboard and reporting**
+- React dashboard with Overview, Job offers, Review queue, Submissions, Applications and Profile sections, in light or dark theme, in Spanish or English.
+- Metrics such as the application funnel, response and interview rates, weekly activity, per-source and per-area breakdowns, and skill gaps per area.
+- Daily email report through SMTP or Gmail's send-only permission, with receipt verification.
+
+**Operations**
+- Encrypted, verifiable backups with test restores, isolated recovery drills, controlled deployments from an explicit commit, and secret rotation.
+
+## How it works
+
+```mermaid
+flowchart LR
+    A[Authorized sources] --> B[Discovery and normalization]
+    B --> C[Rule-based evaluation]
+    P[Verified profile from CVs] --> C
+    C --> D[Application package]
+    D --> E{Your review}
+    E -->|approve and authorize| F[Submission]
+    F -->|real employers| G[Assisted: you submit and record proof]
+    F -->|pilot ATS only| H[Automatic, with receipt]
+    G --> I[Tracking and Gmail follow-up]
+    H --> I
+    I --> J[Dashboard and daily report]
+```
+
+1. **Discover.** A scheduled job, every 12 hours by default, reads the enabled sources and normalizes and deduplicates offers.
+2. **Evaluate.** Each offer is scored against the verified facts of the matching career area.
+3. **Prepare.** You choose an offer and the system builds a package. You edit, approve or discard it.
+4. **Submit.** For real employers you submit through their own form; the system freezes the documents, shows exactly what to enter and requires proof. Automatic submission exists only for the pilot ATS.
+5. **Follow up.** Employer emails update application statuses, and a daily report summarizes activity and pending actions.
+
+Submissions are never sent automatically to real job portals. None of the supported platforms offers a candidate-side application API, and the project does not scrape portals, reuse session cookies or bypass CAPTCHAs.
+
+## Architecture
+
+| Service | Technology | Exposure | Role |
 |---|---|---|---|
-| `db` | PostgreSQL 17 + pgvector | sin puerto al host | volumen `postgres_data` |
-| `migrate` | misma imagen que la API | sin puertos; termina al acabar | único servicio con la clave del dueño de la base: migraciones + rol `jobhunter_app` de privilegios mínimos |
-| `api` | Python 3.12, FastAPI, SQLAlchemy, Alembic, APScheduler | `http://127.0.0.1:8000` | se conecta como `jobhunter_app`; OCR con Tesseract; tareas programadas |
-| `web` | React 19 + TypeScript (Vite), servido por nginx | `http://127.0.0.1:3000` | nginx reenvía `/api` al servicio `api` |
-| `pilot-ats` | FastAPI + SQLite (misma imagen) | solo red interna | ATS sandbox para probar el envío automático; volumen `pilot_data`; sin internet ni puerto al host |
+| `db` | PostgreSQL 17 (pgvector image) | internal network only | Persistent data. The `vector` extension is enabled but not used yet |
+| `migrate` | Same image as the API | none; exits when done | Runs Alembic migrations and provisions a least-privilege database role |
+| `api` | Python 3.12, FastAPI, SQLAlchemy, Alembic, APScheduler, Tesseract OCR | `127.0.0.1:8000` | REST API, CV processing and scheduled jobs |
+| `web` | React 19, TypeScript, Vite, served by nginx | `127.0.0.1:3000` | Dashboard; nginx proxies `/api` to the API |
+| `pilot-ats` | FastAPI + SQLite (same image) | internal network only | Sandbox ATS for end-to-end submission tests |
 
-Código:
-- [backend/app/](backend/app/): API, modelos y servicios (CV, descubrimiento, evaluación, paquetes, envíos, correo, autonomía, métricas, privacidad).
-- [frontend/src/](frontend/src/): el panel.
-- Migraciones: [backend/migrations/versions/](backend/migrations/versions/) (0001–0018).
-- Scripts de operación: [scripts/](scripts/).
+Scheduled jobs in the API cover offer discovery, submission recovery and retries, Gmail sync, autonomy policy runs, the daily report and data retention. `SCHEDULER_ENABLED=false` disables all of them.
 
-### Tareas programadas (API)
+### Repository layout
 
-| Tarea | Frecuencia |
+| Path | Contents |
 |---|---|
-| Búsqueda de ofertas y reevaluación | cada `DISCOVERY_INTERVAL_HOURS` (12 h); la primera, 1 minuto después de iniciar |
-| Envíos: recuperar, conciliar y reintentar | cada minuto |
-| Lectura de Gmail | cada 5 minutos (sin efecto si no está conectado) |
-| Pasada de la política de autonomía | cada 10 minutos (sin efecto en modo manual o con la parada activa) |
-| Reporte diario | a la hora de `REPORT_TIME` (20:00) |
-| Retención de datos | 03:30 (si el equipo estaba apagado, al iniciar) |
+| [`backend/app/`](backend/app/) | API routes, models and services (CV extraction, discovery, evaluation, packages, submissions, email, autonomy, metrics, privacy) |
+| [`backend/migrations/`](backend/migrations/) | Alembic migrations |
+| [`backend/tests/`](backend/tests/) | Backend test suite |
+| [`frontend/src/`](frontend/src/) | React dashboard (one file per section in `panels/`) |
+| [`scripts/`](scripts/) | PowerShell scripts for setup, deployment, backups, recovery and tests |
+| [`docs/`](docs/) | Operations and integration documentation (in Spanish) |
+| [`AI-JOB-HUNTER.md`](AI-JOB-HUNTER.md) | Original design, requirements specification and roadmap (in Spanish) |
 
-`SCHEDULER_ENABLED=false` desactiva todas las tareas.
+## Getting started
 
-## Requisitos
+### Requirements
 
-- Windows con **Docker Desktop** actualizado (motor Linux).
-- **PowerShell** (los scripts están en [scripts/](scripts/)).
-- **Node.js 22** y npm, solo para el modo de desarrollo del frontend.
-- Recomendado: BitLocker activo en el disco del proyecto.
+- **Windows** with **Docker Desktop** (Linux engine). The operational scripts are PowerShell and rely on Windows file permissions.
+- **Git**, used by the deployment script.
+- **Node.js 22** and npm, only for frontend development mode.
 
-## Primera instalación (una sola vez)
+### First-time setup
 
-Desde la carpeta raíz del proyecto, en PowerShell:
+From the repository root, in PowerShell:
 
 ```powershell
+git clone https://github.com/ernestostarck/ai-job-hunter.git
+cd ai-job-hunter
 Set-ExecutionPolicy -Scope Process Bypass
-./scripts/Initialize-Local.ps1
+
+./scripts/Initialize-Local.ps1            # creates .env and generates local secrets
+./scripts/Compose-Local.ps1 up -d db      # creates the database (first install only)
+./scripts/Deploy-Local.ps1 -Ref main -Commit (git rev-parse main)
 ```
 
-El script:
-- crea `.env` a partir de [.env.example](.env.example);
-- genera en `secrets/` las contraseñas de PostgreSQL (dueño y rol de la API), el token del panel y la clave de cifrado de Gmail;
-- no muestra los valores y restringe los permisos de la carpeta a tu usuario y a SYSTEM.
+- `Initialize-Local.ps1` copies [`.env.example`](.env.example) to `.env`. It generates the database passwords, the dashboard token and the Gmail token-encryption key in `secrets/`, without displaying them, and restricts that folder to your Windows account and SYSTEM. It never overwrites existing secrets.
+- `Deploy-Local.ps1` always deploys an explicit commit. It builds images from `git archive`, takes a verified backup first, applies migrations, starts the services and checks that the API and dashboard report that commit. It requires a clean Git working tree. See [`docs/operaciones/despliegue.md`](docs/operaciones/despliegue.md).
 
-Después:
+Then open `http://localhost:3000` and sign in with the token stored in `secrets/api_token.txt`. In **Profile › Profile & CV**, upload one CV per career area.
 
-1. Despliega la versión elegida: `./scripts/Deploy-Local.ps1 -Ref <rama|tag> -Commit <sha>` (en una instalación nueva crea la base y aplica todas las migraciones; ver [despliegue.md](docs/operaciones/despliegue.md)). Abre `http://localhost:3000` e inicia sesión con el contenido de `secrets/api_token.txt`.
-2. En **Perfil › Perfil y CV**, sube tus CV (PDF o DOCX, uno por área). El primero crea el perfil y la extracción completa los datos.
-3. Opcional:
-   - conectar Gmail (**Perfil › Correo**) y autorizar el envío del reporte (**Resumen › Reporte diario**);
-   - `./scripts/Register-Tasks.ps1` (respaldo diario y simulacro semanal; requieren que Docker Desktop y el sistema estén abiertos a esa hora).
-4. **Guarda una copia de `secrets/backup_passphrase.txt` fuera del equipo** (se crea con el primer respaldo). Sin ella los respaldos no se pueden descifrar.
-5. Comprueba la instalación con `./scripts/Test-Local.ps1` (tests) y `./scripts/Test-Acceptance.ps1` (flujo completo en un entorno aislado).
+The first backup creates `secrets/backup_passphrase.txt`. **Keep a copy outside the machine**, because without it backups cannot be decrypted.
 
-## Inicializar el backend
+### Starting and stopping
 
-El backend (base de datos y API) corre en Docker. Desde G-F hay dos operaciones distintas (detalle en [despliegue.md](docs/operaciones/despliegue.md)):
+The system does **not** start automatically with Windows, and the containers are not restarted automatically after a crash or an abrupt shutdown. To use it, open Docker Desktop and run:
 
 ```powershell
-./scripts/Start-Local.ps1                                    # encender la versión ya desplegada (no construye ni migra)
-./scripts/Deploy-Local.ps1 -Ref <rama|tag> -Commit <sha>     # desplegar una versión nueva desde un commit explícito
+./scripts/Start-Local.ps1           # starts the deployed version (never builds or migrates)
+./scripts/Compose-Local.ps1 ps      # check service status
+./scripts/Compose-Local.ps1 down    # stop the services and keep the data
 ```
 
-`Start-Local.ps1` inicia `db`, `api`, `pilot-ats` y `web` con las imágenes registradas en `.deploy/current.json`, después de comprobar que son compatibles con la revisión de la base y que no hay migraciones pendientes. `Deploy-Local.ps1` exige el árbol de Git limpio, construye desde `git archive` del commit, hace un respaldo verificado, migra, arranca y comprueba que la API (`/api/health`) y el panel (`/version.json`) informan ese commit.
+Do not run `docker compose down -v`: it deletes the volumes that hold the database and the CVs. While the system is stopped it does not search for offers, read Gmail or send anything; when started again it resumes from where it left off.
 
-Comprobar que está sana:
+### Frontend development mode
 
-```powershell
-./scripts/Compose-Local.ps1 ps
-$apiToken = (Get-Content -Raw .\secrets\api_token.txt).Trim()
-Invoke-RestMethod http://127.0.0.1:8000/api/health -Headers @{ Authorization = "Bearer $apiToken" }
-```
-
-La documentación interactiva está en `http://127.0.0.1:8000/docs`: pulsa **Authorize** e ingresa el token de `secrets/api_token.txt`.
-
-Después de cambiar código del backend: confírmalo en un commit y despliégalo con `Deploy-Local.ps1` (primero puedes comprobarlo con `-PlanOnly`). Para iterar sin desplegar, usa el modo desarrollo del frontend y los tests (`Test-Local.ps1`, `Test-Deploy.ps1`).
-
-Ejecutar tareas a mano dentro del contenedor:
-
-```powershell
-"from app.services.discovery import run_getonbrd`nprint(run_getonbrd())" | docker exec -i ai-job-hunter-api-1 python -
-"from app.services.evaluation_runner import run_evaluations`nprint(run_evaluations())" | docker exec -i ai-job-hunter-api-1 python -
-```
-
-Ver registros: `./scripts/Compose-Local.ps1 logs api`.
-
-## Inicializar el frontend
-
-### Modo normal (Docker)
-
-El panel se sirve en **`http://localhost:3000`** con la imagen del último despliegue (`/version.json` muestra su commit). Los cambios del frontend llegan ahí desplegando un commit con `Deploy-Local.ps1`; mientras los desarrollas, usa el modo de recarga en caliente.
-
-### Modo desarrollo (recarga en caliente)
-
-Requiere que el backend esté corriendo (paso anterior).
+With the backend running:
 
 ```powershell
 cd frontend
-npm ci          # primera vez o cuando cambie package-lock.json
-npm run dev     # http://127.0.0.1:5173
+npm ci
+npm run dev        # http://127.0.0.1:5173, proxies /api to 127.0.0.1:8000
 ```
 
-Vite reenvía `/api` a `http://127.0.0.1:8000` ([frontend/vite.config.ts](frontend/vite.config.ts)), así que el inicio de sesión y las cookies funcionan igual que en Docker.
+`npm run typecheck` and `npm run build` validate the frontend.
 
-Comprobaciones: `npm run typecheck` (TypeScript estricto) y `npm run build`.
+## Configuration
 
-### Estructura del panel
+General settings live in `.env`. Credentials are never stored there: they are Docker secrets in `secrets/`, mounted under `/run/secrets`.
 
-| Archivo | Contenido |
-|---|---|
-| [main.tsx](frontend/src/main.tsx) | punto de entrada: aplica el tema y monta la aplicación |
-| [App.tsx](frontend/src/App.tsx) | inicio de sesión, menú lateral, pestañas de Perfil y barra superior (tema e idioma) |
-| [panels/](frontend/src/panels/) | una sección por archivo: `dashboard`, `offers`, `packages`, `submissions`, `applications`, `profile`, `mail`, `autonomy`, `security` |
-| [ui.tsx](frontend/src/ui.tsx) | íconos, avisos (`Alert`), estados vacíos, encabezados y selectores |
-| [shared.tsx](frontend/src/shared.tsx) | tipos, etiquetas (áreas, estados, decisiones) y utilidades |
-| [theme.ts](frontend/src/theme.ts) | tema claro u oscuro |
-| [i18n.tsx](frontend/src/i18n.tsx) + [locales/en.ts](frontend/src/locales/en.ts) | idioma |
-| [style.css](frontend/src/style.css) | sistema de diseño (variables para modo claro y oscuro) |
-
-**Tema:** al entrar se usa el modo del sistema operativo (☀️ claro o 🌙 oscuro), que aparece marcado en la barra superior. Si eliges el otro modo, se recuerda. Si vuelves a elegir el del sistema, el panel lo sigue de nuevo, incluso si el sistema cambia con el panel abierto.
-
-**Idioma:** al entrar se usa el idioma del navegador (ES si es cualquier variante de español; si no, EN). Funciona igual que el tema: lo elegido se recuerda y elegir el idioma del navegador vuelve a seguirlo. Fechas y números siguen el idioma.
-
-**Cómo traducir:**
-- Los textos se escriben en español con `t('…')` o, si llevan valores, con `tf('… {0} …', valor)`.
-- La traducción va en `locales/en.ts`. Si falta una clave, se muestra el texto en español.
-- Los mensajes generados por el servidor (detalles de reglas, validaciones, respaldos) llegan en español. Se traducen solo los que están en el diccionario, como los nombres de reglas y los errores frecuentes.
-
-### Iniciar sesión
-
-Ingresa el contenido de `secrets/api_token.txt`. El backend lo cambia por una cookie HttpOnly de ocho horas; el navegador no guarda el token.
-
-## Uso del panel
-
-El menú lateral tiene seis secciones. Cada una muestra con un número lo que espera tu acción.
-
-### 1. Resumen (pantalla inicial)
-
-- **Indicadores:**
-  - enviadas en 7 días;
-  - tasa de respuesta;
-  - entrevista o prueba;
-  - mediana de días hasta la respuesta;
-  - aptas vigentes.
-- **Áreas de búsqueda:** una tarjeta por área (Desarrollo de Software, Data Analyst, IA) con:
-  - las ofertas vigentes del área;
-  - las etapas aptas, preparadas, enviadas y respuestas;
-  - el puntaje medio y la tasa de respuesta;
-  - las tecnologías más pedidas, con el número de ofertas que las piden;
-  - las **brechas**: tecnologías que te piden en ofertas a tu alcance y que no acreditas en tu perfil.
-
-  Una oferta vigente cuenta en cada área que le corresponde. Las evaluadas, preparadas y enviadas cuentan solo en el área con la que se evaluaron o prepararon.
-- **Espera tu acción:** acceso directo a cada pendiente.
-- **Estado del sistema:** búsqueda, Gmail, autonomía, respaldos y reporte diario.
-- **Embudo de postulación** y actividad semanal (enviadas y respuestas), también en tabla.
-- **Desglose por fuente.**
-- **Reporte diario:** vista previa, descarga `.eml`, envío manual, verificación de recepción e historial.
-
-Las postulaciones del ATS piloto se excluyen de las métricas salvo que marques «Incluir el ATS piloto».
-
-### 2. Ofertas
-
-Muestra las ofertas vigentes, de Trainee a Senior. De cada una se ve:
-- modalidad real, tecnologías, salario, vencimiento y enlace;
-- áreas de la oferta;
-- puntaje en 6 dimensiones (RF-004);
-- decisión: **Apta** (≥ 85 y sin bloqueos), **Revisar** o **No cumple**;
-- requisitos excluyentes, con la cita del aviso;
-- área sugerida.
-
-Puedes filtrar por área y decisión, y marcar cada oferta como **Relevante** o **Falso positivo** para revisar el criterio. **Buscar ahora** y **Reevaluar** las ejecutan a pedido. En **Fuentes y oferta manual** gestionas las empresas seguidas y registras ofertas de otros portales.
-
-### 3. Bandeja
-
-Al pulsar **Preparar postulación** en una oferta se crea un paquete con:
-- el CV adaptado: solo hechos verificados, con primero lo que la oferta pide;
-- una carta de presentación;
-- las respuestas a preguntas típicas; las que tu perfil no respalda quedan marcadas como **pendientes**;
-- la validación factual, que avisa si la carta menciona tecnologías, años, certificaciones u organizaciones fuera de tu perfil.
-
-Puedes editar, descargar el CV y la carta en DOCX, regenerar, **Aprobar** o **Descartar**. Un paquete con errores o pendientes no se puede aprobar, y aprobar **no envía nada**.
-
-**Enviar…** (en un paquete aprobado) muestra:
-- cada campo del formulario, con su valor y origen;
-- lo que bloquea el envío;
-- los consentimientos que pide la plataforma (nunca se marcan solos).
-
-Para enviar hay que marcar «Revisé cada dato y autorizo este envío». Si el formulario trae preguntas que el paquete no respondía, se agregan como pendientes y hay que volver a aprobar.
-
-### 4. Envíos
-
-Estado, intentos, historial y comprobante de cada envío. Dos canales:
-- **ATS piloto** (ofertas «(piloto)», sandbox):
-  - envío automático con clave de idempotencia y reintentos controlados;
-  - comprobante verificado contra la plataforma: clave y huellas SHA-256 de los adjuntos.
-- **Envío asistido** (todas las ofertas reales):
-  - se congelan el CV y la carta;
-  - copias los datos en el formulario del empleador y registras el comprobante (texto del correo, captura o PDF);
-  - sin comprobante no cuenta como enviada.
-
-### 5. Postulaciones
-
-Registro y estado de cada postulación. El estado es editable y cada cambio queda en el **Historial**. Los envíos confirmados se agregan solos. Las postulaciones sin respuesta tras `FOLLOWUP_DAYS` (10) días aparecen como seguimiento pendiente.
-
-### 6. Perfil
-
-Agrupa la configuración personal en cuatro pestañas.
-
-**Perfil y CV**
-
-Sube un CV PDF o DOCX por área. Se extraen y guardan solos:
-- título y contacto;
-- experiencias (empresa, cargo, fechas y logros);
-- competencias por categoría;
-- proyectos, educación, certificaciones e idiomas.
-
-Si un dato aparece en varios CV se guarda una sola vez y se asocia a cada área donde aparece. Las evidencias quedan verificadas desde el CV (`cv_auto`) y puedes rechazar cualquiera. Desde aquí se genera el CV DOCX de cada área.
-
-**Correo**
-
-Conexión con Gmail (solo lectura). Cada 5 minutos se leen los correos nuevos y se clasifican: postulación recibida, entrevista, prueba técnica, solicitud de información, rechazo, oferta o seguimiento.
-- Un correo cambia el estado de una postulación solo si identifica con certeza la empresa y el cargo (o el código de comprobante).
-- El estado nunca retrocede, y los estados finales (rechazada, oferta) no se cambian solos.
-- Lo dudoso queda en **Por revisar** para vincularlo o descartarlo.
-- Las solicitudes de información y entrevistas aparecen en **Alertas**.
-- Un envío asistido pendiente se confirma solo cuando llega el correo de la empresa.
-
-**Autonomía**
-
-Política versionada que decide qué hace el sistema sin ti.
-- **Modos:**
-  - *Manual*: no actúa solo.
-  - *Supervisado*: prepara y valida lo que cumple la política y lo deja en tu cola.
-  - *Autónomo*: además aprueba y envía, solo por canales que lo permiten (hoy, el ATS piloto). Activarlo pide confirmación.
-- **Reglas:**
-  - puntaje y decisión mínimos;
-  - áreas, seniority, modalidades, países y ciudades;
-  - renta mínima, y qué hacer si la oferta no la informa;
-  - empresas y palabras excluidas.
-- **Decisión humana obligatoria** cuando:
-  - falta evidencia;
-  - hay preguntas sin respuesta aprobada;
-  - el formulario pide un consentimiento que no autorizaste de antemano. Los autorizados de antemano son los *consentimientos permanentes* y las *respuestas estándar*, por coincidencia exacta del texto.
-- **Límites:** máximo diario (bajo el tope global de 10), por hora, minutos entre envíos, días y horario.
-- **Parada:** **Detener todos los envíos** bloquea los envíos manuales, automáticos y reintentos hasta que pulses **Reanudar**. Se activa sola tras varios fallos seguidos o ante un error inesperado.
-- **Trazabilidad:** cada evaluación queda registrada con todas sus reglas y la versión de la política, y no se puede modificar ni borrar.
-
-**Seguridad**
-
-- Estado de los respaldos (último respaldo, verificación y simulacro).
-- Inventario de datos personales y retención.
-- Exportación de tus datos.
-
-## Endpoints
-
-Todos bajo `/api` y protegidos con el token (`Authorization: Bearer <token>`) o la cookie de sesión, salvo el callback de OAuth de Gmail.
-
-| Área | Endpoints |
-|---|---|
-| Salud | `GET /health` |
-| Sesión | `GET`/`POST`/`DELETE /auth/session` |
-| Perfil | `GET`/`PUT /profile`; `GET /profile/readiness`; `GET /profile/verified-facts` |
-| Experiencias y competencias | `GET`/`POST`/`PUT`/`DELETE /profile/experiences` y `/profile/skills`; `POST /profile/{experiences,skills}/{id}/evidence` |
-| Evidencias | `GET /profile/evidence`; `PATCH /profile/evidence/{id}` |
-| CV | `GET`/`POST /cvs` (al subir se incorpora al perfil); `GET /cvs/{id}/download`; `GET /cvs/{id}/extraction`; `POST /cvs/{id}/apply-extraction` (revisión manual); `POST /profile/cvs/generate` |
-| Ofertas | `GET /offers?profile_type=software_developer\|data_analyst\|ai_engineer&status=active\|stale\|all&decision=apta\|revisar\|no_cumple`; `POST /offers/discover`; `GET /offers/runs` |
-| Fuentes | `GET`/`POST /sources`; `PATCH`/`DELETE /sources/{id}`; `POST /offers/manual` |
-| Evaluación | `POST /evaluations/run`; `PATCH /evaluations/{offer_id}/review` |
-| Auditoría | `GET /audit` |
-| Paquetes de postulación | `POST /packages/prepare/{offer_id}?force=&regenerate=`; `GET /packages?status=draft\|approved\|discarded`; `GET`/`PATCH /packages/{id}`; `GET /packages/{id}/cv`; `GET /packages/{id}/letter` |
-| Envíos | `GET /submissions/usage`; `GET /submissions?state=`; `GET /submissions/{id}`; `POST /submissions/preview/{package_id}`; `POST /submissions` (`confirm: true`, `consents`); `POST /submissions/{id}/retry`; `POST /submissions/{id}/cancel`; `POST /submissions/{id}/evidence`; `GET /submissions/{id}/documents/{cv\|letter\|evidence}` |
-| Postulaciones | `GET`/`POST /applications`; `PATCH /applications/{id}`; `GET /applications/{id}/events` |
-| Métricas | `GET /metrics?include_sandbox=&weeks=` (indicadores, embudo, semanas, por fuente, `by_area`, pendientes y estado del sistema) |
-| Reporte diario | `GET /reports/preview`; `GET /reports/preview.eml`; `POST /reports/send-now`; `POST /reports/{id}/verify`; `GET /reports/history` |
-| Autonomía | `GET /autonomy`; `PUT /autonomy/policy` (`confirm_autonomous` para activar el modo autónomo); `GET /autonomy/policy/versions`; `POST /autonomy/pause`; `POST /autonomy/resume`; `POST /autonomy/run`; `GET /autonomy/decisions?outcome=`; `GET /autonomy/queue` |
-| Gmail | `GET /gmail/status`; `POST /gmail/connect?purpose=read\|send`; `GET /gmail/oauth/callback` (lo llama Google; protegido por `state` de un solo uso + PKCE); `POST /gmail/sync`; `POST /gmail/disconnect?purpose=`; `GET /gmail/messages?state=pending\|alerts\|linked\|dismissed`; `PATCH /gmail/messages/{id}` |
-| Privacidad y respaldos | `GET /privacy/inventory`; `GET /privacy/backups`; `POST /privacy/retention/run`; `GET /privacy/export` |
-
-## Descubrimiento y evaluación
-
-- **Fuentes:** el detalle de acceso y condiciones de cada una está en [docs/integrations/source-access.md](docs/integrations/source-access.md).
-  1. **Get on Board:** feed público más sus listados por categoría, que aportan la modalidad y las tecnologías.
-  2. **Empresas seguidas:** sus tableros públicos de Greenhouse, Lever o Ashby. Las 7 iniciales son Fintual, Xepelin, Toptal, Toku, Nubank, Cabify y Wizeline, y se gestionan desde **Ofertas › Fuentes y oferta manual**.
-  3. **Ofertas manuales:** de LinkedIn, Laborum, Computrabajo u otros portales sin acceso autorizado. Pegas el enlace y el texto, y el sistema nunca visita el enlace.
-- **Áreas:**
-  - cada oferta se clasifica en una o más áreas según su categoría, cargo y tecnologías: `software_developer` (Desarrollo de Software), `data_analyst` (Data Analyst) y `ai_engineer` (IA);
-  - las experiencias y competencias del perfil también llevan sus áreas;
-  - así cada oferta se evalúa contra lo que acreditas en esa área.
-- **Filtros:** solo Trainee a Senior (sin Expert), solo categorías y cargos de tus tres áreas, sin avisos vencidos. Se marcan los duplicados y los campos faltantes, y se guarda la procedencia (`raw`, `discovery_runs`).
-- **Evaluación:** se hace con reglas locales en [backend/app/services/evaluator.py](backend/app/services/evaluator.py), sin enviar tu perfil fuera.
-  - Considera las competencias verificadas del área, la experiencia acreditada (la docencia cuenta al 50%), el título, el inglés declarado y Chile como país de residencia.
-  - Si una oferta corresponde a varias áreas, se evalúa en cada una y se queda la mejor.
-
-Configuración en `.env`:
-
-| Variable | Valor por defecto | Uso |
+| Variable | Default | Purpose |
 |---|---|---|
-| `DISCOVERY_ENABLED` | `true` | `false` desactiva la búsqueda programada |
-| `DISCOVERY_INTERVAL_HOURS` | `12` | Frecuencia de búsqueda (1–168) |
-| `DAILY_APPLICATION_LIMIT` | `10` | Límite diario de postulaciones |
-| `REPORT_TIME` | `20:00` | Hora del reporte diario |
-| `FOLLOWUP_DAYS` | `10` | Días sin respuesta para sugerir un seguimiento |
-| `SCHEDULER_ENABLED` | `true` | `false` desactiva todas las tareas programadas |
+| `DISCOVERY_SOURCES` | `["getonbrd","companies","pilot"]` | Enabled offer sources |
+| `DISCOVERY_ENABLED` | `true` | Enables scheduled discovery |
+| `DISCOVERY_INTERVAL_HOURS` | `12` | Discovery frequency (1–168) |
+| `DAILY_APPLICATION_LIMIT` | `10` | Global daily application cap |
+| `FOLLOWUP_DAYS` | `10` | Days without reply before suggesting a follow-up |
+| `REPORT_TO` / `REPORT_TIME` | empty / `20:00` | Daily report recipient and time |
+| `TZ` | `America/Santiago` | Time zone for schedules and reports |
+| `SCHEDULER_ENABLED` | `true` | Disables every scheduled job when `false` |
+| `API_DOCS_ENABLED` | `true` | Interactive API docs at `http://127.0.0.1:8000/docs` |
 
-## Operación, respaldos y recuperación
+Optional integrations:
 
-| Script | Uso |
+- **Gmail (read-only follow-up and send-only report).** Create an OAuth client of type *Web application* in Google Cloud with the redirect URI `http://127.0.0.1:8000/api/gmail/oauth/callback`. Save its JSON as `secrets/gmail_client.json` and connect from **Profile › Email**. While the Google app is in *Testing* mode, authorization expires after 7 days.
+- **SMTP** for the daily report: set `SMTP_USER`/`SMTP_FROM` in `.env` and put an app password in `secrets/smtp_password.txt`.
+
+## Security and privacy
+
+- **Local by design.** The API and dashboard listen only on `127.0.0.1`, and PostgreSQL publishes no port. CV extraction and OCR run locally.
+- **Secrets.** Secrets are Docker secrets in a folder restricted to your account, never environment variables. Gmail refresh tokens are encrypted at rest (AES-256-GCM).
+- **Least privilege.** The API connects with a restricted database role. Audit and history tables are append-only, enforced by both permissions and triggers.
+- **Authentication.** Every `/api` route requires the bearer token or a server-side browser session (HttpOnly, `SameSite=Strict`, with idle and absolute expiry). Login attempts are rate-limited, and state-changing requests are checked by origin.
+- **Hardened web layer.** A strict Content Security Policy and security headers, host validation and request size limits.
+- **Untrusted input.** Job postings and emails are treated as untrusted data and processed with local rules; they cannot instruct the system. XML with DTDs is rejected, and only `https` links from authorized sources are accepted.
+- **Hardened containers.** Application containers run as non-root users with dropped Linux capabilities and `no-new-privileges`, on read-only file systems.
+- **Human in the loop.** Consents in application forms are never ticked automatically, and an emergency stop blocks every submission, retry and automatic action.
+- **Your data.** Built-in data inventory, retention rules and export are available in **Profile › Security**.
+
+No software is invulnerable. Keep Windows, Docker Desktop and dependencies up to date. `scripts/Audit-Dependencies.ps1` scans Python, npm and container images for known vulnerabilities with Trivy.
+
+## Backups and recovery
+
+- `Backup-Local.ps1 -Verify` creates an encrypted backup of the database, files and pilot ATS. It uses AES-256 with HMAC-SHA256 and keys derived with PBKDF2, includes a SHA-256 manifest, and test-restores it into a disposable PostgreSQL container.
+- `Restore-Local.ps1 -Latest -VerifyOnly` and `-Drill` verify a backup or rehearse a full recovery in an isolated environment, without touching your data.
+- `Register-Tasks.ps1` optionally registers Windows scheduled tasks for a daily verified backup and a weekly drill. Docker Desktop must be running at those times.
+
+Details: [`docs/operaciones/respaldos.md`](docs/operaciones/respaldos.md) and [`docs/operaciones/recuperacion.md`](docs/operaciones/recuperacion.md).
+
+## Testing
+
+| Command | Scope |
 |---|---|
-| `Initialize-Local.ps1` | primera instalación: `.env` y secretos (no toca los existentes) |
-| `Start-Local.ps1` | enciende la versión desplegada sin construir ni migrar (`-Revision <sha12>` para volver a otra versión ya construida y compatible) |
-| `Deploy-Local.ps1` | despliegue desde un commit explícito: `-Ref <rama\|tag> -Commit <sha>` (`-PlanOnly` verifica en solo lectura: no construye, no etiqueta, no arranca ni escribe nada); ver [despliegue.md](docs/operaciones/despliegue.md) |
-| `Test-Deploy.ps1` | prueba el mecanismo de despliegue en un entorno desechable (clon temporal y proyecto `ajh-deploytest`) |
-| `Compose-Local.ps1` | `docker compose` con la configuración del proyecto (`ps`, `logs`, `up`, `down`…) |
-| `Register-Tasks.ps1` | tareas de Windows: respaldo diario verificado y simulacro semanal (`-Status`, `-Remove`) |
-| `Backup-Local.ps1 -Verify` | respaldo cifrado de la base, los archivos y el ATS piloto, con manifiesto verificable + restauración de prueba (`-CopyTo` o `BACKUP_COPY_TO` para una copia externa) |
-| `Restore-Local.ps1 -Latest -VerifyOnly` / `-Drill` | verificación (revisión y conteos del manifiesto, ATS piloto) / simulacro de recuperación completa en un entorno aislado |
-| `Test-Restore.ps1` | restauración integral aislada: revisión, estructura frente a las migraciones, datos, triggers, compatibilidad, API y ATS piloto; ver [respaldos.md](docs/operaciones/respaldos.md) |
-| `Update-Local.ps1` | equivalente a `Deploy-Local.ps1 -Ref … -Commit … -Log` (ya no reconstruye desde el árbol de trabajo ni restaura la base sola) |
-| `Rotate-Secrets.ps1` | rotación del token del panel y de las contraseñas de la base |
-| `Audit-Dependencies.ps1` | vulnerabilidades en Python, npm e imágenes (Trivy) |
-| `Test-Local.ps1` | suite de tests (unidad + integración contra la API en uso) |
-| `Test-Acceptance.ps1` | flujo completo con datos controlados y medición de límites en un entorno aislado (`logs/aceptacion-*.json`) |
+| `./scripts/Test-Local.ps1` | Backend unit and integration tests, run inside the API container |
+| `./scripts/Test-Acceptance.ps1` | End-to-end flow with controlled data in an isolated Docker project (CV upload, evaluation, preparation, pilot submission, follow-up, report) |
+| `./scripts/Test-Deploy.ps1` | Deployment mechanism in a disposable environment |
+| `./scripts/Test-Restore.ps1` | Full isolated restore of a backup |
+| `./scripts/Test-PrivateTemp.ps1` | Private temporary-folder isolation used by backups and deployments (no Docker) |
+| `npm run typecheck` / `npm run build` | Frontend checks (in `frontend/`) |
 
-Más documentación:
-- Despliegue controlado, versión desplegada y recuperación sin downgrade: [docs/operaciones/despliegue.md](docs/operaciones/despliegue.md).
-- Procedimientos comprobados de recuperación, rotación de secretos y respuesta a incidentes: [docs/operaciones/recuperacion.md](docs/operaciones/recuperacion.md).
-- Formato de los respaldos, verificaciones, ATS piloto y qué está probado: [docs/operaciones/respaldos.md](docs/operaciones/respaldos.md).
-- Sincronización de Gmail, cortes y diagnóstico de pasadas omitidas: [docs/operaciones/gmail.md](docs/operaciones/gmail.md).
-- Límites medidos: [docs/operaciones/limites.md](docs/operaciones/limites.md).
-- Estado de cada fuente y función, y cómo activarla: [docs/operaciones/habilitacion.md](docs/operaciones/habilitacion.md).
-- Estado de respaldos, inventario de datos, retención y exportación: **Perfil › Seguridad**.
+## Known limitations
 
-### Inicio manual
+- **Windows only.** Setup and operations depend on PowerShell scripts and Windows ACLs.
+- **No LLM yet.** Evaluation, cover letters and answers are rule-based and template-based.
+- **No automatic submission to real employers.** Real applications are assisted, and automatic submission only targets the sandbox pilot ATS.
+- **Chile-oriented defaults.** Sources, time zone and the "accessible from Chile" location rule reflect the original use case.
+- **Three fixed career areas:** software development, data analysis and AI engineering.
+- **Spanish-first.** The dashboard has an English translation, but English CVs and cover letters require English profile data, which the extraction does not yet complete. Some server-generated messages and most documentation are in Spanish.
+- **Manual operation.** The system only works while your computer is on, Docker Desktop is running and the services have been started.
+- **Gmail in *Testing* mode** requires reconnecting every 7 days unless the Google app is published.
+- **Get on Board terms of use** for this kind of automated reading are still pending confirmation (see [`docs/integrations/source-access.md`](docs/integrations/source-access.md)).
 
-El sistema **no** se inicia solo con Windows (la fase 10.5 se descartó por alcance). Para usarlo, abre Docker Desktop y ejecuta `./scripts/Start-Local.ps1` (enciende la versión desplegada; nunca construye ni migra). Mientras está apagado no busca ofertas, no lee Gmail ni envía postulaciones; al volver a iniciarlo retoma desde donde quedó.
+## Roadmap
 
-## Apagar y respaldar
+- **Optional LLM assistance (designed, not implemented).** A second opinion on each evaluation with its justification, drafting of letters and answers restricted to verified facts with a no-invention check, and a per-area skill-gap plan. It would be disabled by default and have a daily spending limit and per-call logging. Enabling it would mean sending offer text and profile data to the model provider. Final decisions and the autonomy policy would remain rule-based.
+- English versions of the profile and generated CVs.
+- English translations of server-generated messages.
 
-```powershell
-./scripts/Compose-Local.ps1 down     # detiene los contenedores y conserva los datos
-```
+## Documentation
 
-- **No uses `docker compose down -v`**: borra los volúmenes con la base de datos y los CV.
+Operational documentation is written in Spanish:
 
-### Respaldos cifrados
+- [Controlled deployment](docs/operaciones/despliegue.md)
+- [Recovery and incident response](docs/operaciones/recuperacion.md)
+- [Backups and restore](docs/operaciones/respaldos.md)
+- [Gmail synchronization](docs/operaciones/gmail.md)
+- [Measured limits](docs/operaciones/limites.md)
+- [Feature enablement status](docs/operaciones/habilitacion.md)
+- [Source access and terms](docs/integrations/source-access.md)
 
-```powershell
-./scripts/Backup-Local.ps1                                   # crea backups\ai-job-hunter-AAAAMMDD-HHMMSS.ajhbak
-./scripts/Backup-Local.ps1 -Destination E:\respaldos -Keep 30
-./scripts/Restore-Local.ps1 -File backups\<archivo>.ajhbak -VerifyOnly   # prueba en un PostgreSQL temporal
-./scripts/Restore-Local.ps1 -File backups\<archivo>.ajhbak               # reemplaza los datos actuales (pide escribir RESTAURAR)
-```
+## License
 
-- **Qué incluye:** el volcado de PostgreSQL (`pg_dump`), los archivos del volumen `app_data` (CV y paquetes), la copia en línea del ATS piloto (`pilot_data`) y un manifiesto con el hash SHA-256 de cada parte, la revisión Alembic y los conteos de la misma instantánea del volcado (formato 2, ver [respaldos.md](docs/operaciones/respaldos.md)). Junto al archivo queda `<archivo>.sha256`.
-- **Cifrado:**
-  - AES-256-CBC con HMAC-SHA256 (cifrar y luego autenticar);
-  - las claves salen de la frase de paso mediante PBKDF2-SHA256 con 600 000 iteraciones;
-  - un archivo alterado o una frase incorrecta hacen fallar la restauración antes de tocar ningún dato.
-- **Frase de paso:** se genera en `secrets/backup_passphrase.txt` la primera vez. **Guárdala también en tu gestor de contraseñas**: sin ella los respaldos no se pueden recuperar. Guarda copias de los `.ajhbak` fuera del equipo, por ejemplo en un disco externo.
-- **Retención:** se conservan los últimos 14 respaldos.
-- **Verificación:** `-VerifyOnly` restaura el respaldo en un contenedor PostgreSQL desechable, cuenta los registros y no modifica tus datos.
-- **Registro:** cada respaldo, verificación y simulacro queda en la tabla `backup_runs`, que la API solo puede leer. Su resultado se muestra en **Perfil › Seguridad** y en el reporte diario.
-
-## Reporte diario por correo
-
-El reporte se genera cada día a la hora de `REPORT_TIME` (20:00) y se envía a `REPORT_TO`. Incluye:
-- las postulaciones del día y los cambios de estado;
-- correos y alertas;
-- las ofertas aptas nuevas;
-- las postulaciones sin respuesta tras `FOLLOWUP_DAYS` (10) días;
-- pendientes, indicadores y estado del sistema.
-
-**Canal recomendado: Gmail con permiso de solo envío.**
-- Se activa en **Resumen › Reporte diario › Autorizar envío con Gmail**. Es una autorización aparte (`gmail.send`), que no puede leer ni modificar el buzón y que el sistema usa solo para enviar el reporte a `REPORT_TO`.
-- Tras cada envío, la sincronización de Gmail usa el permiso de lectura para comprobar que el mensaje está en tu bandeja de entrada, y lo marca **Recibido**. Por la API de Gmail se busca por el id que devuelve Gmail, porque Gmail reemplaza el `Message-ID`; con SMTP se busca por `Message-ID`.
-- Los reportes propios nunca se procesan como correos de postulaciones.
-
-**Alternativa: SMTP** (tiene prioridad si está configurado). Con Gmail:
-
-1. Activa la **verificación en 2 pasos** en la cuenta que enviará el reporte.
-2. Crea una **contraseña de aplicación** en [myaccount.google.com/apppasswords](https://myaccount.google.com/apppasswords) y guárdala tú en `secrets/smtp_password.txt` (no la pegues en chats).
-3. En `.env`: `SMTP_USER=` y `SMTP_FROM=` con esa cuenta.
-4. Aplica la configuración con la misma imagen (sin construir): `./scripts/Compose-Local.ps1 up -d --no-build --no-deps --force-recreate api`, y en **Resumen › Reporte diario › Enviar ahora**.
-
-Sin un canal configurado el reporte igual se genera: se ve en la vista previa, se descarga como `.eml` y cada intento queda en el historial como fallido. El envío programado no se repite si ya salió ese día.
-
-## Conectar Gmail (solo lectura)
-
-1. En [Google Cloud Console](https://console.cloud.google.com/), crea o elige un proyecto y habilita **Gmail API**.
-2. En la **pantalla de consentimiento OAuth**, elige el tipo *Externo*, agrega tu cuenta como **usuario de prueba** y agrega los permisos `.../auth/gmail.readonly` y, para el reporte, `.../auth/gmail.send`.
-3. En **Credenciales › Crear ID de cliente OAuth**, elige el tipo **Aplicación web**, con el URI de redirección autorizado `http://127.0.0.1:8000/api/gmail/oauth/callback`.
-4. **Descarga el JSON** del cliente y guárdalo como `secrets/gmail_client.json`. No lo pegues en chats ni lo subas a Git.
-5. Si `secrets/gmail_token_key.txt` no existe, ejecuta `./scripts/Initialize-Local.ps1`. Crea la clave de cifrado y no toca los secretos existentes.
-6. Aplica el secreto con la misma imagen (sin construir): `./scripts/Compose-Local.ps1 up -d --no-build --no-deps --force-recreate api`, y en el panel, **Perfil › Correo › Conectar Gmail**.
-
-Mientras la app esté en modo *Prueba* en Google, el refresh token vence a los 7 días y el panel mostrará **Reconectar Gmail**. Para revocar el acceso, pulsa **Desconectar** en el panel o ve a [myaccount.google.com/permissions](https://myaccount.google.com/permissions).
-
-## Seguridad
-
-- **Red:** la API y el panel solo escuchan en `127.0.0.1`. PostgreSQL no publica ningún puerto y vive en una red interna.
-- **Base de datos:**
-  - la API se conecta con el rol `jobhunter_app`, de privilegios mínimos;
-  - solo el servicio `migrate` tiene la clave del dueño;
-  - las tablas de auditoría y de respaldos no se pueden modificar desde la API.
-- **Secretos:** van como secretos de Docker en `/run/secrets`, nunca como variables de entorno, en una carpeta restringida a tu usuario y a SYSTEM.
-- **Autenticación:** todo `/api` exige el token (Bearer) o una sesión de navegador.
-- **Sesiones:**
-  - la cookie es HttpOnly, `SameSite=Strict` y lleva un identificador aleatorio;
-  - el servidor solo guarda el hash del identificador;
-  - expiran a las 8 horas, o tras 1 hora sin actividad;
-  - cerrar sesión las revoca, y reiniciar la API las invalida todas.
-- **Login:** máximo 5 intentos fallidos cada 5 minutos.
-- **Protección CSRF:** las acciones con sesión solo se aceptan desde los orígenes del panel (`localhost`/`127.0.0.1` en los puertos 3000 y 5173).
-- **Cabeceras:**
-  - la CSP del panel solo permite scripts propios;
-  - la API responde con `default-src 'none'`;
-  - también se envían `X-Frame-Options: DENY`, `nosniff`, `Referrer-Policy`, `Permissions-Policy` y COOP/CORP;
-  - se valida el `Host` y el tamaño máximo de solicitud es 11 MB.
-- **Contenido externo:**
-  - el XML del feed se rechaza si trae `DOCTYPE` o `ENTITY`;
-  - solo se aceptan enlaces `https` de las fuentes autorizadas, y el panel nunca abre enlaces que no sean `http(s)`;
-  - un feed anómalo (menos de la mitad de las ofertas habituales) no marca ofertas como vencidas.
-- **Correos entrantes:** se tratan como contenido no confiable y se clasifican con reglas locales; nunca pueden dar instrucciones al sistema.
-- **CV:**
-  - la extracción y el OCR son locales;
-  - se procesa un CV a la vez, fuera del hilo principal, para que la API siga respondiendo;
-  - se comprueba que el contenido corresponda al tipo de archivo y se limita el tamaño del DOCX descomprimido.
-- **Integridad:**
-  - cada acción que modifica datos queda en `audit_events` (`GET /api/audit`), un registro solo de anexado que la base de datos no deja modificar ni borrar;
-  - al aprobar un paquete se revalida contra el perfil actual;
-  - las evaluaciones se recalculan cuando cambia el perfil.
-- **Envíos:** ninguno sale sin tu autorización explícita o sin cumplir la política de autonomía. La parada de emergencia los bloquea todos.
-- **Correo saliente:** se envía por TLS con verificación de certificado.
-- **Contenedores:** corren sin root, con sistema de archivos de solo lectura (API y panel), sin capacidades Linux y con `no-new-privileges`.
-- **Conectores:** solo leen fuentes públicas autorizadas: sin scraping, sin cookies de sesión de portales y sin evadir controles.
-
-Estos controles reducen el riesgo, pero ningún software es invulnerable. Mantén Windows, Docker Desktop y las dependencias actualizados.
-
-## Tests
-
-```powershell
-./scripts/Test-Local.ps1
-```
-
-Ejecuta la suite de [backend/tests/](backend/tests/) (121 tests) dentro del contenedor de la API. Los tests no forman parte de la imagen de producción. Cubre:
-
-- **Sesiones:** son opacas, revocables, con límite e intentos de login restringidos.
-- **Orígenes permitidos.**
-- **Extracción de CV:** experiencias, fechas, competencias, proyectos e idiomas.
-- **Conectores:** URLs seguras, rechazo de DTD y lectura de salario y fechas.
-- **Evaluador:** años, inglés, visa, excluyentes y pesos.
-- **Validación factual de cartas.**
-- **Envíos:** idempotencia, reintentos y comprobantes.
-- **Clasificación de correos.**
-- **Política de autonomía.**
-- **Pruebas en vivo contra la API:**
-  - ninguna ruta `/api` responde sin credenciales;
-  - cabeceras de seguridad;
-  - límite de 11 MB;
-  - rechazo de `Host` y de orígenes ajenos;
-  - errores sin trazas internas.
-
-Frontend: `cd frontend; npm run typecheck; npm run build`.
-
-Flujo completo: `./scripts/Test-Acceptance.ps1`. Recorre de punta a punta, con datos controlados y en un entorno aislado, la subida de CV, la evaluación, la preparación, el envío al ATS piloto, el seguimiento y el reporte.
-
-## Solución de problemas
-
-| Síntoma | Causa y solución |
-|---|---|
-| `Error response from daemon: Access is denied` al crear `db`/`api` | Docker no puede leer `secrets/`. Los archivos deben heredar los permisos de la carpeta: `icacls secrets\* /reset`. Si su propietario es otra cuenta, en PowerShell como administrador: `takeown /f secrets /r /d S`. |
-| `Bind for 127.0.0.1:8000 failed: port is already allocated` | Otro contenedor o programa usa el puerto 8000. Encuéntralo con `docker ps` y detenlo con `docker stop <nombre>`. |
-| `"vite" no se reconoce como un comando` | Faltan dependencias del frontend: `cd frontend; npm ci`. |
-| Vite muestra `http proxy error … ECONNREFUSED` o `socket hang up` durante unos segundos | La API se estaba reiniciando (por ejemplo, durante un despliegue). Espera a que `./scripts/Compose-Local.ps1 ps` la muestre `healthy` y recarga. |
-| El proxy de Vite sigue respondiendo 500 (`ECONNREFUSED 127.0.0.1:8000`) | La API no está publicada en el puerto 8000. Revisa con `docker ps -a` y `docker port ai-job-hunter-api-1`. Si la API aparece como `Created`, o `docker port` no muestra `8000/tcp -> 127.0.0.1:8000` (suele pasar tras reiniciar Windows o Docker Desktop), recréala con `./scripts/Compose-Local.ps1 up -d --force-recreate api`. Si el backend no está corriendo: `./scripts/Start-Local.ps1`. |
-| El panel no muestra cambios | Recarga con Ctrl+F5. Comprueba la versión servida en `http://localhost:3000/version.json`; los cambios nuevos llegan desplegando su commit con `Deploy-Local.ps1`. |
-| El panel está en otro tema o idioma del que quieres | Elige ☀️/🌙 o ES/EN en la barra superior; queda guardado en el navegador. |
-| La API no arranca y `migrate` aparece como `Exited (1)` | Falló una migración o la creación del rol. Revisa `./scripts/Compose-Local.ps1 logs migrate`. Si falta `secrets/postgres_app_password.txt`, ejecuta `./scripts/Initialize-Local.ps1`. |
-| El panel no responde después de encender el equipo | El sistema no se inicia solo con Windows. Abre Docker Desktop y ejecuta `./scripts/Start-Local.ps1`. |
-| **Perfil › Seguridad** o el reporte marcan «Respaldos: Revisar» | El equipo o Docker estaban apagados a las 21:30, o el respaldo falló. Revisa `logs/respaldo-*.log` y ejecuta `./scripts/Backup-Local.ps1 -Verify`. |
-| Gmail pide «Reconectar» | En modo *Prueba* Google vence la autorización a los 7 días. Pulsa **Reconectar Gmail** (y vuelve a autorizar el envío del reporte si corresponde). |
-| Un envío quedó «Resultado incierto» | Pulsa **Consultar estado** en **Envíos**: nunca se reenvía sin consultar primero. |
-| Se detuvieron todos los envíos | Se activó la parada de emergencia (por ti, por fallos seguidos o por un error). El motivo está en **Perfil › Autonomía**; pulsa **Reanudar** cuando esté resuelto. |
-| Los scripts muestran caracteres raros (`Ã³`) | La consola no está en UTF-8; es solo visual. Los archivos y la base guardan bien los acentos. |
-
-## Próximos pasos
-
-- **IA generativa con Claude (pospuesta por costo).** Hoy la evaluación, las cartas y las respuestas usan reglas locales, sin un modelo de lenguaje. La integración propuesta con la API de Anthropic agrega tres funciones:
-  1. una segunda opinión sobre la evaluación de cada oferta, con su justificación. La decisión final y la política de autonomía siguen siendo reglas fijas;
-  2. la redacción de cartas y respuestas solo con hechos verificados, más una validación de que no inventa nada. La aprobación sigue siendo tuya en la Bandeja;
-  3. un plan de brechas por área: qué aprender o acreditar primero, según las ofertas.
-
-  Condiciones previstas:
-  - desactivada por defecto;
-  - límite de gasto diario;
-  - registro de cada llamada;
-  - la clave la guardas tú en `secrets/anthropic_api_key.txt`.
-
-  Implica enviar a Anthropic el texto de las ofertas y datos de tu perfil.
-- **Perfil en inglés (fase 2):** completar la versión en inglés del perfil y de los CV generados.
-- **Mensajes del servidor en inglés:** traducir los textos que genera el backend (detalles de reglas, validaciones y respaldos).
+Released under the [MIT License](LICENSE). You may use, copy, modify and distribute the software, including for commercial purposes, as long as the copyright and license notice are included. The software is provided "as is", without warranty of any kind.
