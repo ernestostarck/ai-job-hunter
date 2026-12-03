@@ -1,0 +1,9 @@
+# Fase 9: simulacro de recuperación. Se usa con un proyecto aparte (-p ajh-drill), así que tiene sus propios
+# volúmenes y redes. La API no publica puertos, no ejecuta tareas programadas (no lee Gmail ni envía correos)
+# y no usa el ATS piloto. Lo levanta y lo destruye Restore-Local.ps1 -Drill.
+services:
+  api:
+    ports: !reset []
+    environment:
+      SCHEDULER_ENABLED: "false"
+      PILOT_ATS_URL: ""

@@ -1,0 +1,167 @@
+services:
+  db:
+    image: pgvector/pgvector:pg17@sha256:b513c48566e4777cd3370451400000c78eda6a08131d68f4c31d4a76f27bd8fd
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-ai_job_hunter}
+      POSTGRES_USER: ${POSTGRES_USER:-jobhunter}
+      POSTGRES_PASSWORD_FILE: /run/secrets/postgres_password
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    secrets:
+      - postgres_password
+    networks:
+      - database_net
+    security_opt:
+      - no-new-privileges:true
+    shm_size: 128mb
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-jobhunter} -d ${POSTGRES_DB:-ai_job_hunter}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    stop_grace_period: 60s
+    restart: "no"
+  # Fase 9: único servicio con la clave del dueño del esquema. Aplica migraciones, crea/ajusta el rol de la API y termina.
+  migrate:
+    build: ./backend
+    image: ${AJH_BACKEND_IMAGE:-ai-job-hunter-backend:local}
+    # G-F: antes de migrar se comprueba que la imagen conoce la revisión de la base (nunca downgrade). Las imágenes
+    # anteriores a G-F no traen db_compat (el simulacro semanal puede usarlas): para ellas lo comprueban
+    # Deploy-Local.ps1 y Start-Local.ps1 leyendo las migraciones de la imagen.
+    command: ["sh", "-c", "{ [ ! -f app/db_compat.py ] || python -m app.db_compat; } && alembic upgrade head && python -m app.db_roles"]
+    env_file: .env
+    environment:
+      AJH_SERVICE: migrate
+      DB_HOST: db
+      DB_PORT: 5432
+      POSTGRES_PASSWORD_FILE: /run/secrets/postgres_password
+      POSTGRES_APP_PASSWORD_FILE: /run/secrets/postgres_app_password
+    secrets:
+      - postgres_password
+      - postgres_app_password
+    networks:
+      database_net: {}
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=16m
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: "no"
+  api:
+    build: ./backend
+    image: ${AJH_BACKEND_IMAGE:-ai-job-hunter-backend:local}
+    command: ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]
+    env_file: .env
+    environment:
+      DB_HOST: db
+      DB_PORT: 5432
+      TZ: ${TZ:-America/Santiago}
+      POSTGRES_APP_PASSWORD_FILE: /run/secrets/postgres_app_password
+      API_TOKEN_FILE: /run/secrets/api_token
+      SMTP_PASSWORD_FILE: /run/secrets/smtp_password
+      GMAIL_CLIENT_FILE: /run/secrets/gmail_client
+      GMAIL_TOKEN_KEY_FILE: /run/secrets/gmail_token_key
+      PILOT_ATS_URL: ${PILOT_ATS_URL-http://pilot-ats:8100}
+    ports:
+      - "127.0.0.1:8000:8000"
+    volumes:
+      - app_data:/app/data
+    secrets:
+      - postgres_app_password
+      - api_token
+      - smtp_password
+      - gmail_client
+      - gmail_token_key
+    networks:
+      app_net: {}
+      database_net: {}
+      egress_net:
+        gw_priority: 1
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=32m
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    depends_on:
+      db:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    stop_grace_period: 30s
+    restart: "no"
+  # Phase 6 sandbox: controlled ATS with a candidate application API. Internal network only, no internet,
+  # no secrets, no published port. Set PILOT_ATS_URL= (empty) in .env to disable it in the API.
+  pilot-ats:
+    build: ./backend
+    image: ${AJH_BACKEND_IMAGE:-ai-job-hunter-backend:local}
+    command: ["uvicorn", "app.pilot_ats.server:app", "--host", "0.0.0.0", "--port", "8100"]
+    environment:
+      PILOT_DATA_DIR: /app/data
+    volumes:
+      - pilot_data:/app/data
+    networks:
+      app_net: {}
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=16m
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8100/health', timeout=3).read()"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+    restart: "no"
+  web:
+    build: ./frontend
+    image: ${AJH_WEB_IMAGE:-ai-job-hunter-web:latest}
+    ports:
+      - "127.0.0.1:3000:8080"
+    networks:
+      app_net: {}
+      web_ingress_net: {}
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=16m
+      - /var/cache/nginx:rw,noexec,nosuid,size=16m,uid=101,gid=101,mode=0755
+      - /var/run:rw,noexec,nosuid,size=4m,uid=101,gid=101,mode=0755
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    depends_on:
+      - api
+    restart: "no"
+networks:
+  app_net:
+    internal: true
+  database_net:
+    internal: true
+  egress_net: {}
+  web_ingress_net: {}
+secrets:
+  postgres_password:
+    file: ./secrets/postgres_password.txt
+  postgres_app_password:
+    file: ./secrets/postgres_app_password.txt
+  api_token:
+    file: ./secrets/api_token.txt
+  smtp_password:
+    file: ./secrets/smtp_password.txt
+  gmail_client:
+    file: ./secrets/gmail_client.json
+  gmail_token_key:
+    file: ./secrets/gmail_token_key.txt
+volumes:
+  postgres_data:
+  app_data:
+  pilot_data:

@@ -1,0 +1,14 @@
+# Fase 10: entorno de aceptación y medición de límites. Proyecto aparte (-p ajh-accept): base vacía propia,
+# datos controlados, sin puertos publicados, sin tareas programadas y solo el ATS piloto como fuente (no sale a
+# internet ni toca tus datos). Lo levanta y lo destruye scripts/Test-Acceptance.ps1.
+services:
+  api:
+    ports: !reset []
+    environment:
+      SCHEDULER_ENABLED: "false"
+      DISCOVERY_SOURCES: '["pilot"]'
+      PILOT_ATS_URL: http://pilot-ats:8100
+      REPORT_TO: aceptacion@example.com
+  pilot-ats:
+    environment:
+      PILOT_RATE_LIMIT_PER_MINUTE: "120"

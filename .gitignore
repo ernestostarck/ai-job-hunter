@@ -1,0 +1,59 @@
+# Secretos y configuración local
+.env
+.env.*
+!.env.example
+secrets/
+*.pem
+*.key
+*.p12
+*.pfx
+client_secret*.json
+
+# Datos personales (CV, documentos generados, correos)
+*.pdf
+*.docx
+*.doc
+*.eml
+data/
+uploads/
+
+# Estado del despliegue local (versión desplegada; lo escribe Deploy-Local.ps1)
+.deploy/
+
+# Respaldos y bases de datos
+backups/
+*.ajhbak
+*.sql
+*.dump
+*.db
+*.sqlite
+*.sqlite3
+
+# Logs y temporales
+logs/
+*.log
+*.tmp
+*.bak
+*.swp
+Thumbs.db
+.DS_Store
+graphify-out/
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+.coverage
+htmlcov/
+
+# Node
+node_modules/
+dist/
+*.tsbuildinfo
+
+# Editor y notas personales
+.vscode/
+.idea/
+notas-personales/
+*.private.md
